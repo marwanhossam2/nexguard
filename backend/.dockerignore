@@ -1,0 +1,14 @@
+# Keep local secrets and generated artifacts out of the image.
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.venv/
+venv/
+.env
+*.db
+*.sqlite
+*.sqlite3
+.git/
+.gitignore
+tests/

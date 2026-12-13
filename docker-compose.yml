@@ -1,0 +1,489 @@
+services:
+  # PostgreSQL Database
+  db:
+    image: postgres:15-alpine
+    container_name: nexguard_db
+    environment:
+      POSTGRES_USER: nexguard
+      POSTGRES_PASSWORD: nexguard_password
+      POSTGRES_DB: nexguard_cyber
+    volumes:
+      - nexguard_postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexguard -d nexguard_cyber"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - nexguard_network
+
+  # One-shot schema migration. Runs exactly once before API/worker start so
+  # they never race each other with `alembic upgrade head`.
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: nexguard_migrate
+    environment:
+      - DATABASE_URL=postgresql+psycopg2://nexguard:nexguard_password@db:5432/nexguard_cyber
+      - LOG_LEVEL=INFO
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+    command: alembic upgrade head
+    networks:
+      - nexguard_network
+    restart: "no"
+
+  # Backend API (FastAPI)
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: nexguard_backend
+    environment:
+      - DATABASE_URL=postgresql+psycopg2://nexguard:nexguard_password@db:5432/nexguard_cyber
+      - SECRET_KEY=your-super-secret-key-change-in-production
+      - DEBUG=False
+      - LOG_LEVEL=INFO
+      - OPENVAS_GMP_SOCKET=/run/gvmd/gvmd.sock
+      - OPENVAS_USERNAME=${OPENVAS_GMP_USER:-admin}
+      - OPENVAS_PASSWORD=${OPENVAS_GMP_PASSWORD:-admin}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - ./backend:/app
+      - gvmd_socket_vol:/run/gvmd
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    networks:
+      - nexguard_network
+
+  # Authorized Nmap scan worker
+  scan-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: nexguard_scan_worker
+    environment:
+      - DATABASE_URL=postgresql+psycopg2://nexguard:nexguard_password@db:5432/nexguard_cyber
+      - LOG_LEVEL=INFO
+      - SCAN_TIMEOUT_SECONDS=600
+      - SCAN_STALE_MINUTES=30
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - ./backend:/app
+    command: python -u -m app.workers.scan_worker --interval 3 --scanner nmap
+    networks:
+      - nexguard_network
+
+  # Dedicated worker for OpenVAS jobs. Only present when the `openvas` profile
+  # is enabled, so it cannot steal Nmap jobs and vice versa.
+  openvas-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: nexguard_openvas_worker
+    profiles: ["openvas"]
+    environment:
+      - DATABASE_URL=postgresql+psycopg2://nexguard:nexguard_password@db:5432/nexguard_cyber
+      - LOG_LEVEL=INFO
+      - OPENVAS_GMP_SOCKET=/run/gvmd/gvmd.sock
+      - OPENVAS_USERNAME=${OPENVAS_GMP_USER:-admin}
+      - OPENVAS_PASSWORD=${OPENVAS_GMP_PASSWORD:-admin}
+      - OPENVAS_TIMEOUT_SECONDS=${OPENVAS_TIMEOUT_SECONDS:-3600}
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - ./backend:/app
+      - gvmd_socket_vol:/run/gvmd
+    command: python -u -m app.workers.scan_worker --interval 10 --scanner openvas
+    networks:
+      - nexguard_network
+
+  # Frontend (Vue.js 3 + TypeScript)
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: nexguard_frontend
+    environment:
+      - VITE_PROXY_TARGET=http://backend:8000
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    command: npm run dev -- --host
+    networks:
+      - nexguard_network
+
+  # =========================================================================
+  # OpenVAS / Greenbone Community Edition (optional `openvas` profile)
+  #
+  #   docker compose --profile openvas up -d
+  #
+  # The vulnerability-test, SCAP, CERT and Notus images carry a snapshot of
+  # the Greenbone feeds, so the first start copies several GB into volumes.
+  # gvmd may need 5-15 minutes to import the feed before scans can run.
+  # No GMP port is published; NexGuard talks to gvmd over the shared unix
+  # socket volume, and GSA is only reachable on 127.0.0.1:9392.
+  # =========================================================================
+  vulnerability-tests:
+    image: registry.community.greenbone.net/community/vulnerability-tests
+    profiles: ["openvas"]
+    environment:
+      FEED_RELEASE: "24.10"
+      KEEP_ALIVE: 1
+    volumes:
+      - vt_data_vol:/mnt
+    networks:
+      - nexguard_network
+
+  notus-data:
+    image: registry.community.greenbone.net/community/notus-data
+    profiles: ["openvas"]
+    environment:
+      KEEP_ALIVE: 1
+    volumes:
+      - notus_data_vol:/mnt
+    networks:
+      - nexguard_network
+
+  scap-data:
+    image: registry.community.greenbone.net/community/scap-data
+    profiles: ["openvas"]
+    environment:
+      KEEP_ALIVE: 1
+    volumes:
+      - scap_data_vol:/mnt
+    networks:
+      - nexguard_network
+
+  cert-bund-data:
+    image: registry.community.greenbone.net/community/cert-bund-data
+    profiles: ["openvas"]
+    environment:
+      KEEP_ALIVE: 1
+    volumes:
+      - cert_data_vol:/mnt
+    networks:
+      - nexguard_network
+
+  dfn-cert-data:
+    image: registry.community.greenbone.net/community/dfn-cert-data
+    profiles: ["openvas"]
+    environment:
+      KEEP_ALIVE: 1
+    volumes:
+      - cert_data_vol:/mnt
+    depends_on:
+      cert-bund-data:
+        condition: service_healthy
+    networks:
+      - nexguard_network
+
+  data-objects:
+    image: registry.community.greenbone.net/community/data-objects
+    profiles: ["openvas"]
+    environment:
+      FEED_RELEASE: "24.10"
+      KEEP_ALIVE: 1
+    volumes:
+      - data_objects_vol:/mnt
+    networks:
+      - nexguard_network
+
+  report-formats:
+    image: registry.community.greenbone.net/community/report-formats
+    profiles: ["openvas"]
+    environment:
+      FEED_RELEASE: "24.10"
+      KEEP_ALIVE: 1
+    volumes:
+      - data_objects_vol:/mnt
+    depends_on:
+      data-objects:
+        condition: service_healthy
+    networks:
+      - nexguard_network
+
+  gpg-data:
+    image: registry.community.greenbone.net/community/gpg-data
+    profiles: ["openvas"]
+    volumes:
+      - gpg_data_vol:/mnt
+    networks:
+      - nexguard_network
+
+  redis-server:
+    image: registry.community.greenbone.net/community/redis-server
+    profiles: ["openvas"]
+    restart: always
+    volumes:
+      - redis_socket_vol:/run/redis/
+    networks:
+      - nexguard_network
+
+  pg-gvm:
+    image: registry.community.greenbone.net/community/pg-gvm:stable
+    profiles: ["openvas"]
+    restart: always
+    volumes:
+      - psql_data_vol:/var/lib/postgresql
+      - psql_socket_vol:/var/run/postgresql
+    depends_on:
+      pg-gvm-migrator:
+        condition: service_completed_successfully
+    networks:
+      - nexguard_network
+
+  pg-gvm-migrator:
+    image: registry.community.greenbone.net/community/pg-gvm-migrator:stable
+    profiles: ["openvas"]
+    restart: "no"
+    volumes:
+      - psql_data_vol:/var/lib/postgresql
+      - psql_socket_vol:/var/run/postgresql
+    networks:
+      - nexguard_network
+
+  gvmd:
+    image: registry.community.greenbone.net/community/gvmd:stable
+    profiles: ["openvas"]
+    restart: always
+    volumes:
+      - gvmd_data_vol:/var/lib/gvm
+      - scap_data_vol:/var/lib/gvm/scap-data/
+      - cert_data_vol:/var/lib/gvm/cert-data
+      - data_objects_vol:/var/lib/gvm/data-objects/gvmd
+      - vt_data_vol:/var/lib/openvas/plugins
+      - psql_data_vol:/var/lib/postgresql
+      - gvmd_socket_vol:/run/gvmd
+      - ospd_openvas_socket_vol:/run/ospd
+      - psql_socket_vol:/var/run/postgresql
+    depends_on:
+      pg-gvm:
+        condition: service_started
+      scap-data:
+        condition: service_healthy
+      cert-bund-data:
+        condition: service_healthy
+      dfn-cert-data:
+        condition: service_healthy
+      data-objects:
+        condition: service_healthy
+      report-formats:
+        condition: service_healthy
+    networks:
+      - nexguard_network
+
+  gsa:
+    image: registry.community.greenbone.net/community/gsa:stable-slim
+    profiles: ["openvas"]
+    environment:
+      MOUNT_PATH: "/mnt/web"
+      KEEP_ALIVE: 1
+    healthcheck:
+      test: ["CMD-SHELL", "test -e /run/gsa/copying.done"]
+      start_period: 5s
+    volumes:
+      - gsa_data_vol:/mnt/web
+    networks:
+      - nexguard_network
+
+  gsad:
+    image: registry.community.greenbone.net/community/gsad:stable
+    profiles: ["openvas"]
+    restart: always
+    environment:
+      GSAD_HTTP_ONLY: "true"
+      GSAD_API_ONLY: "true"
+      GSAD_FOREGROUND: "true"
+    volumes:
+      - gvmd_socket_vol:/run/gvmd
+    depends_on:
+      gvmd:
+        condition: service_started
+    networks:
+      - nexguard_network
+
+  gvm-config:
+    image: registry.community.greenbone.net/community/gvm-config:latest
+    profiles: ["openvas"]
+    environment:
+      ENABLE_NGINX_CONFIG: true
+      ENABLE_TLS_GENERATION: true
+    volumes:
+      - nginx_config_vol:/mnt/nginx/configs
+      - nginx_certificates_vol:/mnt/nginx/certs
+    networks:
+      - nexguard_network
+
+  nginx:
+    image: registry.community.greenbone.net/community/nginx:latest
+    profiles: ["openvas"]
+    restart: always
+    ports:
+      - "127.0.0.1:443:443"
+      - "127.0.0.1:9392:9392"
+    volumes:
+      - nginx_config_vol:/etc/nginx/conf.d:ro
+      - nginx_certificates_vol:/etc/nginx/certs:ro
+      - gsa_data_vol:/usr/share/nginx/html:ro
+    depends_on:
+      gvm-config:
+        condition: service_completed_successfully
+      gsa:
+        condition: service_healthy
+      gsad:
+        condition: service_started
+    networks:
+      - nexguard_network
+
+  configure-openvas:
+    image: registry.community.greenbone.net/community/openvas-scanner:stable
+    profiles: ["openvas"]
+    restart: "no"
+    volumes:
+      - openvas_data_vol:/mnt
+      - openvas_log_data_vol:/var/log/openvas
+    command:
+      - /bin/sh
+      - -c
+      - |
+        printf "table_driven_lsc = yes\nopenvasd_server = http://openvasd:80\n" > /mnt/openvas.conf
+        sed "s/127/128/" /etc/openvas/openvas_log.conf | sed 's/gvm/openvas/' > /mnt/openvas_log.conf
+        chmod 644 /mnt/openvas.conf
+        chmod 644 /mnt/openvas_log.conf
+        touch /var/log/openvas/openvas.log
+        chmod 666 /var/log/openvas/openvas.log
+    networks:
+      - nexguard_network
+
+  openvasd:
+    image: registry.community.greenbone.net/community/openvas-scanner:stable
+    profiles: ["openvas"]
+    restart: always
+    environment:
+      OPENVASD_MODE: service_notus
+      GNUPGHOME: /etc/openvas/gnupg
+      LISTENING: 0.0.0.0:80
+    volumes:
+      - openvas_data_vol:/etc/openvas
+      - openvas_log_data_vol:/var/log/openvas
+      - gpg_data_vol:/etc/openvas/gnupg
+      - notus_data_vol:/var/lib/notus
+    depends_on:
+      vulnerability-tests:
+        condition: service_healthy
+      notus-data:
+        condition: service_healthy
+      configure-openvas:
+        condition: service_completed_successfully
+      gpg-data:
+        condition: service_completed_successfully
+    networks:
+      nexguard_network:
+        aliases:
+          - openvasd
+    # Uncomment to use the openvasd HTTP API from the host:
+    # ports:
+    #   - "127.0.0.1:3000:80"
+
+  ospd-openvas:
+    image: registry.community.greenbone.net/community/ospd-openvas:stable
+    profiles: ["openvas"]
+    restart: always
+    hostname: ospd-openvas.local
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+    command:
+      [
+        "ospd-openvas",
+        "-f",
+        "--config",
+        "/etc/gvm/ospd-openvas.conf",
+        "--notus-feed-dir",
+        "/var/lib/notus/advisories",
+        "-m",
+        "666",
+      ]
+    volumes:
+      - gpg_data_vol:/etc/openvas/gnupg
+      - vt_data_vol:/var/lib/openvas/plugins
+      - notus_data_vol:/var/lib/notus
+      - ospd_openvas_socket_vol:/run/ospd
+      - redis_socket_vol:/run/redis/
+      - openvas_data_vol:/etc/openvas/
+      - openvas_log_data_vol:/var/log/openvas
+    depends_on:
+      redis-server:
+        condition: service_started
+      gpg-data:
+        condition: service_completed_successfully
+      configure-openvas:
+        condition: service_completed_successfully
+      vulnerability-tests:
+        condition: service_healthy
+      notus-data:
+        condition: service_healthy
+    networks:
+      - nexguard_network
+
+  gvm-tools:
+    image: registry.community.greenbone.net/community/gvm-tools
+    profiles: ["openvas"]
+    volumes:
+      - gvmd_socket_vol:/run/gvmd
+      - ospd_openvas_socket_vol:/run/ospd
+    depends_on:
+      - gvmd
+      - ospd-openvas
+    networks:
+      - nexguard_network
+
+networks:
+  nexguard_network:
+    driver: bridge
+
+volumes:
+  nexguard_postgres_data:
+  gpg_data_vol:
+  scap_data_vol:
+  cert_data_vol:
+  data_objects_vol:
+  gvmd_data_vol:
+  psql_data_vol:
+  vt_data_vol:
+  notus_data_vol:
+  psql_socket_vol:
+  gvmd_socket_vol:
+  ospd_openvas_socket_vol:
+  redis_socket_vol:
+  openvas_data_vol:
+  openvas_log_data_vol:
+  gsa_data_vol:
+  nginx_config_vol:
+  nginx_certificates_vol:
