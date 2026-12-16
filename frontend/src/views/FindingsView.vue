@@ -29,13 +29,36 @@
           </div>
           <p>{{ finding.description }}</p>
           <code>{{ finding.evidence }}</code>
-          <div v-if="finding.cvss_score != null || finding.cve" class="vuln-meta">
-            <span v-if="finding.cvss_score != null" class="cvss-chip">
-              CVSS {{ finding.cvss_score.toFixed(1) }}
+          <div v-if="finding.cvss_score != null || finding.max_cvss_score != null || finding.cve || finding.is_kev || finding.verification_tier" class="vuln-meta">
+            <span v-if="finding.is_kev" class="kev-pill">CISA KEV</span>
+            <span v-if="finding.verification_tier" class="tier-chip" :class="finding.verification_tier">
+              {{ finding.verification_tier }}
             </span>
-            <span v-if="finding.cve" class="cve-chip">{{ finding.cve }}</span>
+            <span v-if="(finding.max_cvss_score ?? finding.cvss_score) != null" class="cvss-chip">
+              CVSS {{ (finding.max_cvss_score ?? finding.cvss_score)!.toFixed(1) }}
+            </span>
+            <span v-if="finding.max_epss_score != null" class="epss-chip">
+              EPSS {{ (finding.max_epss_score * 100).toFixed(1) }}%
+            </span>
+            <template v-if="finding.cve_ids && finding.cve_ids.length">
+              <a
+                v-for="cid in finding.cve_ids.slice(0, 5)"
+                :key="cid"
+                class="cve-chip"
+                :href="`https://nvd.nist.gov/vuln/detail/${cid}`"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {{ cid }}
+              </a>
+            </template>
+            <span v-else-if="finding.cve" class="cve-chip">{{ finding.cve }}</span>
           </div>
-          <small>Source: {{ finding.source }} | Job #{{ finding.scan_job_id }}</small>
+          <small>
+            Source: {{ finding.source }}
+            <template v-if="finding.scan_job_id"> | Job #{{ finding.scan_job_id }}</template>
+            <template v-if="finding.nipe_job_id"> | NIPE #{{ finding.nipe_job_id }}</template>
+          </small>
         </div>
 
         <div class="finding-controls">
@@ -78,7 +101,7 @@ const findings = ref<SecurityFinding[]>([])
 const errorMessage = ref('')
 const successMessage = ref('')
 const savingId = ref<number | null>(null)
-const statuses = ['unverified', 'verified', 'false_positive', 'accepted', 'remediated']
+const statuses = ['unverified', 'pending_review', 'verified', 'false_positive', 'accepted', 'remediated']
 const severities = ['informational', 'low', 'medium', 'high', 'critical']
 const confidences = ['low', 'medium', 'high']
 
@@ -120,6 +143,36 @@ onMounted(loadFindings)
 .findings-view {
   max-width: 1280px;
   margin: 0 auto;
+}
+
+.kev-pill {
+  background: #b91c1c;
+  color: #fff;
+  padding: 0.15rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.tier-chip {
+  background: #1e3a8a;
+  color: #dbeafe;
+  padding: 0.15rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
+}
+
+.tier-chip.poc_verified {
+  background: #166534;
+  color: #dcfce7;
+}
+
+.epss-chip {
+  background: #374151;
+  color: #e5e7eb;
+  padding: 0.15rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
 }
 
 .page-header {

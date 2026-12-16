@@ -17,11 +17,20 @@ router = APIRouter()
 def list_findings(
     skip: int = 0,
     limit: int = 100,
+    is_kev: bool | None = None,
+    min_cvss: float | None = None,
+    verification_tier: str | None = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("findings", "read")),
 ):
-    """List findings for the current tenant."""
+    """List findings for the current tenant with optional CVE/KEV/NIPE filters."""
     query = scope_to_tenant(db.query(SecurityFinding), SecurityFinding, current_user)
+    if is_kev is not None:
+        query = query.filter(SecurityFinding.is_kev.is_(is_kev))
+    if min_cvss is not None:
+        query = query.filter(SecurityFinding.max_cvss_score >= min_cvss)
+    if verification_tier:
+        query = query.filter(SecurityFinding.verification_tier == verification_tier)
     return (
         query.order_by(SecurityFinding.created_at.desc())
         .offset(skip)

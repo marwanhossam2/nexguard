@@ -116,6 +116,34 @@ services:
     networks:
       - nexguard_network
 
+  # Isolated NIPE Worker (AgntX-Hunter bridge). Runs in `nipe` profile with
+  # per-engagement workspaces and read-only mount of AgntX-Hunter runtime.
+  nipe-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: nexguard_nipe_worker
+    profiles: ["nipe"]
+    environment:
+      - DATABASE_URL=postgresql+psycopg2://nexguard:nexguard_password@db:5432/nexguard_cyber
+      - LOG_LEVEL=INFO
+      - NIPE_WORKSPACES_DIR=/var/nexguard/nipe_runs
+      - AGNTX_HUNTER_DIR=/opt/agntx-hunter
+      - NIPE_STALE_MINUTES=${NIPE_STALE_MINUTES:-60}
+      - NIPE_TIMEOUT_SECONDS=${NIPE_TIMEOUT_SECONDS:-3600}
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - ./backend:/app
+      - ../AgntX-Hunter:/opt/agntx-hunter:ro
+      - nipe_runs_vol:/var/nexguard/nipe_runs
+    command: python -u -m app.workers.nipe_worker --interval 5
+    networks:
+      - nexguard_network
+
   # Frontend (Vue.js 3 + TypeScript)
   frontend:
     build:
@@ -487,3 +515,4 @@ volumes:
   gsa_data_vol:
   nginx_config_vol:
   nginx_certificates_vol:
+  nipe_runs_vol:

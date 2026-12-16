@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.models.cyber_asset import CyberAsset
 from app.models.scan_job import ScanJob
 from app.models.security_finding import SecurityFinding
+from app.services.cve_enrichment import CveEnrichmentService
 from app.services.risk_assessment import assess_exposure_risk
 
 
@@ -59,6 +60,7 @@ def generate_exposure_findings(db: Session, job_id: int) -> list[SecurityFinding
         .all()
     }
     asset_cache: dict[str, CyberAsset | None] = {}
+    enrichment_svc = CveEnrichmentService()
 
     for observation in job.observations:
         if (
@@ -74,6 +76,12 @@ def generate_exposure_findings(db: Session, job_id: int) -> list[SecurityFinding
             (observation.host, job.target_record.target),
             asset_cache,
         )
+        cve_info = enrichment_svc.enrich(
+            db,
+            cpe=getattr(observation, "cpe", None),
+            product=observation.product,
+            version=observation.version,
+        )
         assessment = assess_exposure_risk(
             port=observation.port,
             service=observation.service,
@@ -81,6 +89,10 @@ def generate_exposure_findings(db: Session, job_id: int) -> list[SecurityFinding
             version=observation.version,
             asset_criticality=asset.criticality if asset else None,
             asset_classification=asset.classification if asset else None,
+            max_cvss_score=cve_info.max_cvss_score,
+            max_epss_score=cve_info.max_epss_score,
+            is_kev=cve_info.is_kev,
+            matched_cves=cve_info.cve_ids,
         )
 
         service_label = observation.service or "unknown service"
@@ -113,6 +125,14 @@ def generate_exposure_findings(db: Session, job_id: int) -> list[SecurityFinding
             risk_score=assessment.score,
             risk_level=assessment.level,
             risk_factors=json.dumps(assessment.factors),
+            cpe=cve_info.cpe,
+            cve_ids=cve_info.cve_ids or None,
+            cve=", ".join(cve_info.cve_ids[:10]) if cve_info.cve_ids else None,
+            max_cvss_score=cve_info.max_cvss_score,
+            cvss_score=cve_info.max_cvss_score,
+            cvss_vector=cve_info.cvss_vector,
+            max_epss_score=cve_info.max_epss_score,
+            is_kev=cve_info.is_kev,
         )
         db.add(finding)
         findings.append(finding)

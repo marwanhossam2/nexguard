@@ -56,6 +56,7 @@ def parse_nmap_xml(result_xml: str) -> list[dict[str, object | None]]:
                     "service": None,
                     "product": None,
                     "version": None,
+                    "cpe": None,
                 }
             )
             continue
@@ -63,6 +64,7 @@ def parse_nmap_xml(result_xml: str) -> list[dict[str, object | None]]:
         for port_node in ports:
             state_node = port_node.find("state")
             service_node = port_node.find("service")
+            cpe_node = service_node.find("cpe") if service_node is not None else None
             observations.append(
                 {
                     "host": host,
@@ -72,6 +74,7 @@ def parse_nmap_xml(result_xml: str) -> list[dict[str, object | None]]:
                     "service": service_node.get("name") if service_node is not None else None,
                     "product": service_node.get("product") if service_node is not None else None,
                     "version": service_node.get("version") if service_node is not None else None,
+                    "cpe": (cpe_node.text.strip() if cpe_node is not None and cpe_node.text else None),
                 }
             )
     return observations

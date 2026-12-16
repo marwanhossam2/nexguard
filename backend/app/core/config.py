@@ -63,6 +63,23 @@ class Settings(BaseSettings):
     OPENVAS_POLL_INTERVAL_SECONDS: int = 15
     OPENVAS_KEEP_REMOTE_OBJECTS: bool = True
 
+    # NIPE (NexGuard Intelligent Pentesting Engine / AgntX-Hunter Bridge)
+    NIPE_WORKSPACES_DIR: str = "/var/nexguard/nipe_runs"
+    AGNTX_HUNTER_DIR: str = "/opt/agntx-hunter"
+    NIPE_STALE_MINUTES: int = 60
+    NIPE_TIMEOUT_SECONDS: int = 3600
+    NIPE_DEFAULT_RPS: float = 1.0
+    NIPE_MAX_PARALLEL: int = 2
+
+    # Local-First CVE / CVSS / EPSS / CISA KEV Enrichment
+    NVD_API_KEY: Optional[str] = None
+    NVD_API_URL: str = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+    EPSS_API_URL: str = "https://api.first.org/data/v1/epss"
+    CISA_KEV_URL: str = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+    CVE_CACHE_TTL_HOURS: int = 168
+    CVE_OFFLINE_MODE: bool = False
+    CVE_HTTP_TIMEOUT_SECONDS: int = 15
+
     # Logging
     LOG_LEVEL: str = "INFO"
 

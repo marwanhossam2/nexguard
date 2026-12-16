@@ -16,5 +16,6 @@ class ScanObservation(Base):
     service = Column(String(100), nullable=True)
     product = Column(String(255), nullable=True)
     version = Column(String(100), nullable=True)
+    cpe = Column(String(255), nullable=True)
 
     job = relationship("ScanJob", back_populates="observations")
