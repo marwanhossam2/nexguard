@@ -121,8 +121,12 @@ def assess_exposure_risk(
     version: Optional[str] = None,
     asset_criticality: Optional[str] = None,
     asset_classification: Optional[str] = None,
+    max_cvss_score: Optional[float] = None,
+    max_epss_score: Optional[float] = None,
+    is_kev: bool = False,
+    matched_cves: Optional[list[str]] = None,
 ) -> RiskAssessment:
-    """Score one open-port exposure and explain the result."""
+    """Score one open-port or vulnerability exposure and explain the result."""
     base = _base_score(port, service)
 
     normalized_service = (service or "").lower()
@@ -145,12 +149,19 @@ def assess_exposure_risk(
     version_disclosed = bool(product or version)
     version_points = VERSION_DISCLOSED_POINTS if version_disclosed else 0
 
+    cve_points = round(max(0.0, min(10.0, float(max_cvss_score))) * 2.5) if max_cvss_score is not None else 0
+    epss_points = round(max(0.0, min(1.0, float(max_epss_score))) * 10.0) if max_epss_score is not None else 0
+    kev_points = 15 if is_kev else 0
+
     raw_score = (
         base
         + unknown_service_points
         + criticality_points
         + classification_points
         + version_points
+        + cve_points
+        + epss_points
+        + kev_points
     )
     score = max(0, min(100, raw_score))
 
@@ -158,6 +169,23 @@ def assess_exposure_risk(
         "port": port,
         "service": service,
         "base_score": base,
+        "unknown_service_points": unknown_service_points,
+        "asset_criticality": criticality,
+        "criticality_points": criticality_points,
+        "asset_classification": classification,
+        "classification_points": classification_points,
+        "version_disclosed": version_disclosed,
+        "version_points": version_points,
+        "matched_cves": matched_cves or [],
+        "max_cvss": max_cvss_score,
+        "epss": max_epss_score,
+        "cisa_kev": bool(is_kev),
+        "cve_points": cve_points,
+        "epss_points": epss_points,
+        "kev_points": kev_points,
+        "total_score": score,
+    }
+    return RiskAssessment(score=score, level=risk_level_for(score), factors=factors)
         "unknown_service_points": unknown_service_points,
         "asset_criticality": criticality,
         "criticality_points": criticality_points,

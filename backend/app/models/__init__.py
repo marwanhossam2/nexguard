@@ -9,6 +9,8 @@ from app.models.scan_job import ScanJob
 from app.models.scan_observation import ScanObservation
 from app.models.security_finding import SecurityFinding
 from app.models.pentest import PentestEngagement, PentestTest
+from app.models.nipe_job import NipeJob
+from app.models.cve_cache import CveCache
 
 __all__ = [
     "Tenant",
@@ -23,4 +25,6 @@ __all__ = [
     "SecurityFinding",
     "PentestEngagement",
     "PentestTest",
+    "NipeJob",
+    "CveCache",
 ]

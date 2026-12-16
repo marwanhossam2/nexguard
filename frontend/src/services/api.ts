@@ -71,8 +71,10 @@ export interface ScanJob {
 export interface SecurityFinding {
   id: number
   tenant_id: number
-  scan_job_id: number
+  scan_job_id?: number | null
   observation_id?: number | null
+  nipe_job_id?: number | null
+  engagement_id?: number | null
   finding_type: string
   title: string
   description: string
@@ -81,15 +83,47 @@ export interface SecurityFinding {
   status: string
   source: string
   evidence?: string | null
+  verification_tier?: string | null
+  specialist_family?: string | null
   risk_score?: number | null
   risk_level?: string | null
   risk_factors?: string | null
   cvss_score?: number | null
   cve?: string | null
   cwe?: string | null
+  cpe?: string | null
+  cve_ids?: string[] | null
+  max_cvss_score?: number | null
+  cvss_vector?: string | null
+  max_epss_score?: number | null
+  is_kev?: boolean
   review_notes?: string | null
   reviewed_by?: number | null
   reviewed_at?: string | null
+}
+
+export interface NipeJobStatus {
+  id: number
+  tenant_id: number
+  engagement_id: number
+  status: string
+  mode: string
+  scope_hash: string
+  current_phase?: string | null
+  progress: number
+  logs_tail?: string | null
+  error_message?: string | null
+  abort_requested: number
+  created_at: string
+  started_at?: string | null
+  completed_at?: string | null
+}
+
+export interface NipeLaunchPayload {
+  human_confirmed: boolean
+  mode: 'network_only' | 'web_only' | 'network_and_web'
+  allow_mutating_probes?: boolean
+  requests_per_second?: number
 }
 
 export interface PentestTest {
@@ -203,7 +237,13 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ target_id: targetId, scanner }),
     }),
-  getFindings: () => request<SecurityFinding[]>('/api/v1/findings/'),
+  getFindings: (params?: { is_kev?: boolean; min_cvss?: number }) => {
+    const q = new URLSearchParams()
+    if (params?.is_kev !== undefined) q.set('is_kev', String(params.is_kev))
+    if (params?.min_cvss !== undefined) q.set('min_cvss', String(params.min_cvss))
+    const qs = q.toString() ? `?${q.toString()}` : ''
+    return request<SecurityFinding[]>(`/api/v1/findings/${qs}`)
+  },
   reviewFinding: (
     findingId: number,
     update: Partial<Pick<SecurityFinding, 'status' | 'severity' | 'confidence' | 'review_notes'>>,
@@ -275,6 +315,23 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(test),
     }),
+  launchNipe: (engagementId: number, payload: NipeLaunchPayload) =>
+    request<NipeJobStatus>(`/api/v1/pentests/engagements/${engagementId}/nipe/launch`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getNipeStatus: (engagementId: number) =>
+    request<NipeJobStatus>(`/api/v1/pentests/engagements/${engagementId}/nipe/status`),
+  abortNipe: (engagementId: number, reason = 'Aborted by analyst') =>
+    request<NipeJobStatus>(`/api/v1/pentests/engagements/${engagementId}/nipe/abort`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  syncNipeFindings: (engagementId: number) =>
+    request<{ imported: number; updated: number; total: number }>(
+      `/api/v1/pentests/engagements/${engagementId}/nipe/sync-findings`,
+      { method: 'POST' },
+    ),
   updatePentestTest: (
     testId: number,
     update: Partial<
